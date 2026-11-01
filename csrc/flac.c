@@ -88,17 +88,22 @@ int af_flac_decode(const uint8_t *buf, size_t size, size_t limit, af_decoded *ou
         out->fmt = bps <= 16 ? AF_SFMT_S16 : AF_SFMT_S32;
         return n > lim ? AF_ETOOLONG : AF_PROBED;
     }
-    /* Decode as left-justified s32, growing the buffer: the header's total may be 0 (unknown)
-     * or larger than what a truncated file holds. It is a hint only, never trusted beyond the
-     * input size: a 10 kB file claiming 2^28 frames must not allocate gigabytes up front. */
+    /* Decode as left-justified s16 (ffmpeg decodes up to 16 bits as s16) or s32, growing the
+     * buffer: the header's total may be 0 (unknown) or larger than what a truncated file holds.
+     * It is a hint only, never trusted beyond the input size: a 10 kB file claiming 2^28 frames
+     * must not allocate gigabytes up front. dr_flac's s16 read is its s32 read shifted right by
+     * 16 bits, exact since the low 16 bits are zero, so up to 16 bits are read as s16 directly:
+     * half the buffer of decoding to s32 and converting afterwards. */
+    const int s16 = bps <= 16;
+    const size_t es = s16 ? sizeof(int16_t) : sizeof(int32_t), frame = (size_t)ch * es;
     /* frames: the file at 2:1 compression (typical for speech and music; quieter or simpler
-     * signals compress further and grow the buffer, by doubling). Not more: the buffer holds
-     * 4-byte samples, so this already reserves 4 bytes per byte of 16-bit file up front, which
-     * fails without overcommit (Windows, strict containers) for large files of unknown length.
-     * Not more per byte of file for more channels or bits either. */
-    /* Frames whose s32 samples fit in a size_t of bytes: caps the buffer, so that its size never
+     * signals compress further and grow the buffer, by doubling). Not more: for 16-bit files
+     * this already reserves 2 bytes per byte of file up front, and 24-bit ones 4 / 3 per byte,
+     * which can fail without overcommit (Windows, strict containers) for large files of unknown
+     * length. Not more per byte of file for more channels either. */
+    /* Frames whose samples fit in a size_t of bytes: caps the buffer, so that its size never
      * wraps (32-bit size_t, files of a gigabyte and more); a file decoding past it is AF_ENOMEM. */
-    const size_t max_frames = SIZE_MAX / ((size_t)ch * sizeof(int32_t));
+    const size_t max_frames = SIZE_MAX / frame;
     const size_t est = size / ((size_t)ch * (size_t)((bps + 7) / 8));
     size_t cap = est < (max_frames - 65536) / 2 ? 65536 + est * 2 : max_frames;
     /* One frame more than the header's total, so that a truthful total ends with a short read
@@ -107,12 +112,12 @@ int af_flac_decode(const uint8_t *buf, size_t size, size_t limit, af_decoded *ou
         cap = (size_t)f->totalPCMFrameCount + 1;
     cap = cap < lim_cap ? cap : lim_cap;
     size_t n = 0;
-    int32_t *pcm = malloc(cap * (size_t)ch * sizeof(int32_t));
+    char *pcm = malloc(cap * frame);
     while (pcm && n <= lim) {
         if (n == cap) {
-            size_t ncap = cap * 2 < lim_cap ? cap * 2 : lim_cap; /* cap <= SIZE_MAX / 4 */
+            size_t ncap = cap * 2 < lim_cap ? cap * 2 : lim_cap; /* cap <= SIZE_MAX / 2 */
             ncap = ncap < max_frames ? ncap : max_frames;        /* at the cap: AF_ENOMEM */
-            int32_t *p = ncap > cap ? realloc(pcm, ncap * (size_t)ch * sizeof(int32_t)) : NULL;
+            char *p = ncap > cap ? realloc(pcm, ncap * frame) : NULL;
             if (!p) {
                 free(pcm);
                 pcm = NULL;
@@ -122,7 +127,9 @@ int af_flac_decode(const uint8_t *buf, size_t size, size_t limit, af_decoded *ou
             cap = ncap;
         }
         const size_t want = cap - n;
-        drflac_uint64 got = drflac_read_pcm_frames_s32(f, want, pcm + n * (size_t)ch);
+        drflac_uint64 got =
+            s16 ? drflac_read_pcm_frames_s16(f, want, (drflac_int16 *)(void *)(pcm + n * frame))
+                : drflac_read_pcm_frames_s32(f, want, (drflac_int32 *)(void *)(pcm + n * frame));
         n += (size_t)got;
         if (got < want)
             break;
@@ -135,28 +142,9 @@ int af_flac_decode(const uint8_t *buf, size_t size, size_t limit, af_decoded *ou
         free(pcm);
         return AF_ETOOLONG;
     }
-
-    const size_t total = n * (size_t)ch;
-    size_t bytes = total * sizeof(int32_t);
-    if (bps <= 16) { /* ffmpeg decodes up to 16 bits as s16 (left-justified) */
-        /* In place, a block at a time through a small buffer: block b's s16 output ends at
-         * 2 (b + 1) B bytes, before the s32 input of block b + 1 starts at 4 (b + 1) B, and a
-         * block is read completely before it is written. */
-        enum { B = 4096 };
-        int16_t tmp[B];
-        for (size_t i0 = 0; i0 < total; i0 += B) {
-            const size_t len = total - i0 < B ? total - i0 : B;
-            for (size_t i = 0; i < len; i++)
-                tmp[i] = (int16_t)(pcm[i0 + i] / 65536); /* exact: the low 16 bits are zero */
-            memcpy((char *)pcm + i0 * sizeof(int16_t), tmp, len * sizeof(int16_t));
-        }
-        bytes = total * sizeof(int16_t);
-        out->fmt = AF_SFMT_S16;
-    } else {
-        out->fmt = AF_SFMT_S32;
-    }
-    if (bytes < cap * (size_t)ch * sizeof(int32_t)) { /* growth slack, s32 half if converted */
-        void *shrunk = realloc(pcm, bytes > 0 ? bytes : 1);
+    out->fmt = s16 ? AF_SFMT_S16 : AF_SFMT_S32;
+    if (n < cap) { /* give back the growth slack */
+        void *shrunk = realloc(pcm, n > 0 ? n * frame : 1);
         if (shrunk)
             pcm = shrunk;
     }

@@ -280,6 +280,16 @@ static void mono_direct(const af_decoded *d, path_t path, float *out) {
     }
 }
 
+/* malloc of n elements of es bytes (at least one byte); NULL if n * es does not fit in a size_t.
+ * Outputs can be several times the size of the decoded input (8 kHz -> 16 kHz doubles the
+ * samples, u8 / s16 widen to int32 / float), so with a 32-bit size_t their byte counts can wrap
+ * for inputs that themselves fit. */
+static void *alloc_n(size_t n, size_t es) {
+    if (n > SIZE_MAX / es)
+        return NULL;
+    return malloc(n > 0 ? n * es : 1);
+}
+
 #define PIPE_BLOCK 2048 /* outputs per block of the extract -> resample -> mix pipeline */
 
 /* Outputs [k0, k1) of channel input tmp (samples [lo, ...) of n) resampled on the path. */
@@ -307,7 +317,7 @@ static int to_mono_blocked(const af_decoded *d, path_t path, const af_resampler 
                               &hi);
             tmp_len = hi - lo > tmp_len ? hi - lo : tmp_len;
         }
-    void *tmp = rs ? malloc(tmp_len > 0 ? tmp_len * es : 1) : NULL;
+    void *tmp = rs ? alloc_n(tmp_len, es) : NULL;
     char *blk = malloc((size_t)ch * PIPE_BLOCK * es);
     if ((rs && !tmp) || !blk) {
         free(tmp);
@@ -347,7 +357,7 @@ int af_audio_to_mono(const af_decoded *d, int sr_out, float **out, size_t *n_out
     *out = NULL;
     *n_out = 0;
     if (ch == 1 && !resample) {
-        float *res = malloc(n > 0 ? n * sizeof(float) : 1);
+        float *res = alloc_n(n, sizeof(float));
         if (!res)
             return AF_ENOMEM;
         mono_direct(d, path, res);
@@ -364,7 +374,7 @@ int af_audio_to_mono(const af_decoded *d, int sr_out, float **out, size_t *n_out
     double w[AF_MAX_CHANNELS];
     af_downmix_weights(d->layout, ch, w);
 
-    float *res = malloc(m > 0 ? m * sizeof(float) : 1);
+    float *res = alloc_n(m, sizeof(float));
     rc = res ? to_mono_blocked(d, path, rs, w, m, res) : AF_ENOMEM;
     if (rc == AF_OK) {
         *out = res;

@@ -348,7 +348,10 @@ static size_t out_len(int sr_in, int sr_out, uint64_t p, uint64_t q, size_t n) {
         return 0;
     /* docs/load.md "Output length": ffmpeg's exact count is not reproducible */
     uint64_t m = sr_in > 2 * sr_out ? (uint64_t)n - 1 : (uint64_t)n;
-    return (size_t)((m * q + p - 1) / p);
+    const uint64_t len = (m * q + p - 1) / p;
+    /* saturated: with a 32-bit size_t, upsampling can exceed it (then no buffer can hold it,
+     * and callers fail to allocate instead of working on a truncated length) */
+    return len < SIZE_MAX ? (size_t)len : SIZE_MAX;
 }
 
 size_t af_resampler_out_len(const af_resampler *r, size_t n) {
