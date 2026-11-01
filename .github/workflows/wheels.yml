@@ -52,12 +52,49 @@ jobs:
           name: wheels-${{ matrix.os }}
           path: wheelhouse/*.whl
 
+  test-py315:
+    # cibuildwheel 3.x does not know CPython 3.15 yet, so the abi3 wheel built above is
+    # installed into a 3.15 venv here and run through the same tests as cibuildwheel's
+    # test-command (pytest only, no reference libraries).
+    name: test abi3 wheel on py3.15 (${{ matrix.os }})
+    needs: [wheels]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheels-${{ matrix.os }}
+          path: wheelhouse
+      - name: Install the abi3 wheel into Python 3.15
+        run: |
+          uv venv --python 3.15 .venv-wheel
+          wheel=(wheelhouse/*-cp312-abi3-*.whl)
+          if [ "${#wheel[@]}" -ne 1 ] || [ ! -f "${wheel[0]}" ]; then
+            echo "::error::expected one cp312-abi3 wheel, found: ${wheel[*]}"
+            exit 1
+          fi
+          uv pip install --python .venv-wheel "${wheel[0]}" pytest
+      - name: Python tests (against the installed wheel, not src/)
+        run: |
+          py=.venv-wheel/bin/python
+          [ -x "$py" ] || py=.venv-wheel/Scripts/python.exe
+          "$py" -c "import sys, asrfront; assert sys.version_info[:2] == (3, 15), sys.version; assert 'site-packages' in asrfront.__file__, asrfront.__file__"
+          "$py" -m pytest tests/python -q
+
   publish-testpypi:
     # Rehearsal: Actions -> Wheels -> Run workflow with "testpypi" checked.
     # Trusted publishing: register this repository / wheels.yml / environment "testpypi"
     # as a (pending) publisher on test.pypi.org first.
     if: github.event_name == 'workflow_dispatch' && inputs.testpypi
-    needs: [sdist, wheels]
+    needs: [sdist, wheels, test-py315]
     runs-on: ubuntu-latest
     environment: testpypi
     permissions:
@@ -77,7 +114,7 @@ jobs:
     # built and passed its tests). Trusted publishing: register this repository /
     # wheels.yml / environment "pypi" as a (pending) publisher on pypi.org first.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [sdist, wheels]
+    needs: [sdist, wheels, test-py315]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
