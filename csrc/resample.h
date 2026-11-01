@@ -28,6 +28,8 @@ void af_resampler_destroy(af_resampler *r);
  * read-only once created, so one serves any number of threads): repeated loads at a rate skip
  * building the filter bank. Thread-safe. Release with af_resampler_release(), never destroy. */
 int af_resampler_acquire(int sr_in, int sr_out, int banks, af_resampler **out);
+/* Resamplers the cache holds at most (of at most 1 MiB of filter bank each). */
+#define AF_RESAMPLER_CACHE_SLOTS 8
 void af_resampler_release(af_resampler *r);
 
 int af_resampler_taps(const af_resampler *r);   /* N */

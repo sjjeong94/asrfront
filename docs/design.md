@@ -129,7 +129,7 @@ Options can be added later without breaking `load(source)`.
 - The resampler and downmix are internal (`csrc/resample.h`, `csrc/remix.c`), one-shot over the
   whole file. Tests reach them through `_ext` test hooks.
 - Resamplers are read-only once built, so `load` shares them through a small process-wide
-  cache (4 entries of ≤ 1 MiB, LRU among idle entries, reference-counted, mutex-protected):
+  cache (8 entries of ≤ 1 MiB, LRU among idle entries, reference-counted, mutex-protected):
   building the 44.1 kHz bank (160 phases of Kaiser-windowed sinc) cost ~0.5 ms, about 70 % of
   loading a 2 s clip. This is the only shared state in the C core.
 - Untrusted input: malformed files must fail cleanly (bounds checks on every header field, no

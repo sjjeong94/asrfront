@@ -760,9 +760,12 @@ static void test_resampler_cache(void) {
           b == a); /* idle, still cached */
     af_resampler_release(b);
 
-    const int busy_rates[4] = {11025, 22050, 32000, 48000};
-    af_resampler *busy[4];
-    for (int i = 0; i < 4; i++)
+    /* one in use per slot (small exact banks); 48000 is busy[3] */
+    const int busy_rates[] = {11025, 22050, 32000, 48000, 8000, 12000, 24000, 96000};
+    enum { N_BUSY = sizeof busy_rates / sizeof *busy_rates };
+    CHECK(N_BUSY == AF_RESAMPLER_CACHE_SLOTS);
+    af_resampler *busy[N_BUSY];
+    for (int i = 0; i < N_BUSY; i++)
         CHECK(af_resampler_acquire(busy_rates[i], 16000, AF_BANK_F32, &busy[i]) == AF_OK);
     CHECK(af_resampler_acquire(44100, 16000, AF_BANK_F32, &a) ==
           AF_OK); /* evicted: all slots busy */
@@ -773,7 +776,7 @@ static void test_resampler_cache(void) {
     af_resampler *again = NULL;
     CHECK(af_resampler_acquire(48000, 16000, AF_BANK_F32, &again) == AF_OK && again == busy[3]);
     af_resampler_release(again);
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < N_BUSY; i++)
         af_resampler_release(busy[i]);
     CHECK(af_resampler_acquire(44100, 16000, AF_BANK_F32, &a) == AF_OK); /* evicts an idle entry */
     CHECK(af_resampler_acquire(44100, 16000, AF_BANK_F32, &b) == AF_OK && b == a);

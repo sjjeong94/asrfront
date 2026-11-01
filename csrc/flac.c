@@ -96,7 +96,11 @@ int af_flac_decode(const uint8_t *buf, size_t size, size_t limit, af_decoded *ou
      * 4-byte samples, so this already reserves 4 bytes per byte of 16-bit file up front, which
      * fails without overcommit (Windows, strict containers) for large files of unknown length.
      * Not more per byte of file for more channels or bits either. */
-    size_t cap = 65536 + size / ((size_t)ch * (size_t)((bps + 7) / 8)) * 2;
+    /* Frames whose s32 samples fit in a size_t of bytes: caps the buffer, so that its size never
+     * wraps (32-bit size_t, files of a gigabyte and more); a file decoding past it is AF_ENOMEM. */
+    const size_t max_frames = SIZE_MAX / ((size_t)ch * sizeof(int32_t));
+    const size_t est = size / ((size_t)ch * (size_t)((bps + 7) / 8));
+    size_t cap = est < (max_frames - 65536) / 2 ? 65536 + est * 2 : max_frames;
     /* One frame more than the header's total, so that a truthful total ends with a short read
      * (n < cap) instead of growing the full buffer just before EOF. */
     if (f->totalPCMFrameCount > 0 && f->totalPCMFrameCount < cap)
@@ -106,7 +110,8 @@ int af_flac_decode(const uint8_t *buf, size_t size, size_t limit, af_decoded *ou
     int32_t *pcm = malloc(cap * (size_t)ch * sizeof(int32_t));
     while (pcm && n <= lim) {
         if (n == cap) {
-            size_t ncap = cap * 2 < lim_cap ? cap * 2 : lim_cap;
+            size_t ncap = cap * 2 < lim_cap ? cap * 2 : lim_cap; /* cap <= SIZE_MAX / 4 */
+            ncap = ncap < max_frames ? ncap : max_frames;        /* at the cap: AF_ENOMEM */
             int32_t *p = ncap > cap ? realloc(pcm, ncap * (size_t)ch * sizeof(int32_t)) : NULL;
             if (!p) {
                 free(pcm);

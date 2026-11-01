@@ -205,12 +205,14 @@ void af_resampler_destroy(af_resampler *r) {
 /* ---------------------------------------------------------------------------------- */
 
 /* Creating the bank costs ~0.5 ms at 44.1 kHz (160 phases), more than resampling a 2 s
- * clip, so loads keep a few resamplers. Bounded: CACHE_SLOTS entries of at most
+ * clip, so loads keep a few resamplers. Bounded: AF_RESAMPLER_CACHE_SLOTS entries of at most
  * CACHE_MAX_BYTES of filter bank each, counting only the banks a resampler holds (a load
  * needs one: the float bank of interpolated mode is 0.4 MB at 44101 Hz, 0.8 MB at 96001 Hz);
  * larger banks (interpolated mode above ~124 kHz, up to ~3.2 MB) are created per call. An
- * entry serves the paths whose banks it holds; another path at the same rates gets its own. */
-#define CACHE_SLOTS 4
+ * entry serves the paths whose banks it holds; another path at the same rates gets its own.
+ * Eight slots, so that a server loading files at several rates at once (each slot in use is
+ * never evicted) keeps reusing banks instead of rebuilding one per load. */
+#define CACHE_SLOTS AF_RESAMPLER_CACHE_SLOTS
 #define CACHE_MAX_BYTES ((size_t)1 << 20)
 
 static af_resampler *cache[CACHE_SLOTS];
