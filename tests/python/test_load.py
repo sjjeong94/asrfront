@@ -233,6 +233,8 @@ def test_max_duration_boundary(path):
         n = len(asrfront.load(path))
     except ValueError:
         pytest.skip("regression seed the loader rejects")
+    if n == 0:
+        pytest.skip("regression seed without audio: no max_duration to test")
     np.testing.assert_array_equal(asrfront.load(path, max_duration=n / 16000), asrfront.load(path))
     if n > 1:
         with pytest.raises(ValueError, match="longer than max_duration"):

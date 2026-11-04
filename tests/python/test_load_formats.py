@@ -204,6 +204,42 @@ def random_bytes(n: int, seed: int = 0) -> bytes:
     return np.random.default_rng(seed).integers(0, 256, n, dtype=np.uint8).tobytes()
 
 
+def crc8(data: bytes) -> int:
+    """FLAC frame header CRC-8 (polynomial x^8 + x^2 + x + 1, initial value 0)."""
+    crc = 0
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x07) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
+    return crc
+
+
+def crc16(data: bytes) -> int:
+    """FLAC frame footer CRC-16 (polynomial x^16 + x^15 + x^2 + 1, initial value 0)."""
+    crc = 0
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x8005) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return crc
+
+
+def flac_silence(partition_order: int, block: int = 400) -> bytes:
+    """A 16 kHz mono 16-bit FLAC file of one frame of zeros: a FIXED order 0 subframe with
+    2^partition_order Rice partitions of block >> partition_order samples each."""
+    info = struct.pack(">HH6x", block, block)  # min / max block size, frame sizes unknown
+    info += ((16000 << 44) | (15 << 36) | block).to_bytes(8, "big") + bytes(16)  # no MD5
+    # sync, 16-bit block size, 16 kHz, mono, 16 bits, frame 0
+    header = bytes.fromhex("fff8750800") + (block - 1).to_bytes(2, "big")
+    parts, n = 1 << partition_order, block >> partition_order
+    # method 0, the order, then per partition a Rice parameter 0 and n residuals of 0 ("1")
+    bits = f"00{partition_order:04b}" + ("0000" + "1" * n) * parts
+    bits += "0" * (-len(bits) % 8)
+    frame = header + bytes([crc8(header), 0x10]) + int(bits, 2).to_bytes(len(bits) // 8, "big")
+    frame += crc16(frame).to_bytes(2, "big")
+    return b"fLaC\x80" + len(info).to_bytes(3, "big") + info + frame
+
+
 # ---------------------------------------------------------------------------------------------
 # API behavior (no ffmpeg needed)
 # ---------------------------------------------------------------------------------------------
@@ -315,6 +351,14 @@ def test_unsupported(tmp_path, data):
 def test_malformed(data):
     with pytest.raises(ValueError, match="malformed"):
         asrfront.load(data)
+
+
+def test_flac_partitions_must_cover_the_block():
+    """A frame whose block size is not a multiple of its Rice partition count (400 / 32) is
+    invalid, also with good CRCs: its last samples are never decoded, and dr_flac once output
+    what its buffer held there. It is dropped, as in ffmpeg."""
+    np.testing.assert_array_equal(asrfront.load(flac_silence(4)), np.zeros(400, np.float32))
+    assert len(asrfront.load(flac_silence(5))) == 0
 
 
 TRUNCATION_FILES = {

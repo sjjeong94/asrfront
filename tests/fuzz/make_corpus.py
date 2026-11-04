@@ -23,6 +23,8 @@ from test_load_formats import (  # noqa: E402
     caf,
     caf_chunk,
     channel_layout,
+    crc8,
+    flac_silence,
     ima_block,
     ms_block,
     qt_packet,
@@ -67,16 +69,6 @@ def encode(name: str, codec: str, sr: int, ch: int, n: int, *extra: str) -> None
         str(OUT / name),
     ]
     subprocess.run(cmd, input=x.tobytes(), check=True)
-
-
-def crc8(data: bytes) -> int:
-    """FLAC frame header CRC-8 (polynomial x^8 + x^2 + x + 1, initial value 0)."""
-    crc = 0
-    for byte in data:
-        crc ^= byte
-        for _ in range(8):
-            crc = ((crc << 1) ^ 0x07) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
-    return crc
 
 
 def main() -> None:
@@ -224,6 +216,9 @@ def main() -> None:
     flac[21] &= 0xF0  # STREAMINFO total samples: 399 (one frame of 400)
     flac[22:26] = (399).to_bytes(4, "big")
     seeds["regress_flac_resync_after_bad_frame.flac"] = bytes(flac + bad + frame)
+    # 32 Rice partitions in a block of 400 (valid CRCs): the last 16 samples were never decoded
+    # and dr_flac output what its buffer held there, so two loads could differ
+    seeds["regress_flac_partition_remainder.flac"] = flac_silence(5)
     # CAF data chunk size INT64_MIN: size - 4 once overflowed int64 (UBSan)
     seeds["regress_caf_data_size_int64_min.caf"] = caf(pcm, data_size=-(1 << 63))
     # MS ADPCM block predictor 7 (corrupt) and a 128 Hz sample rate: the load fails on the

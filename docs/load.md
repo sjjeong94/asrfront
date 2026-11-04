@@ -230,6 +230,8 @@ equal ffmpeg's; what matters is the sample format and layout ffmpeg assigns:
   ffmpeg, not an error and not a truncation. How much is dropped around the damage differs:
   64 corrupted bytes in a 7 s 44.1 kHz stereo file lost 1–2 frames (1672–3344 output samples)
   with dr_flac, 3 frames (5016) with ffmpeg. Damaged files only.
+- a frame whose block size is not a multiple of its Rice partition count is invalid even with
+  good CRCs (its last samples are not coded) and is treated as damaged, as in ffmpeg.
 
 ### MP3 (E)
 

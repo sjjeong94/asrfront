@@ -4870,6 +4870,14 @@ static drflac_bool32 drflac__decode_samples_with_residual(drflac_bs* bs, drflac_
         return DRFLAC_FALSE;
     }
 
+    /*
+    The partitions must cover the block exactly. Otherwise the samples past the last partition
+    are never written and the frame would output whatever pDecodedSamples held before.
+    */
+    if ((blockSize & ((1U << partitionOrder) - 1)) != 0) {
+        return DRFLAC_FALSE;
+    }
+
     /* Validation check. */
     if ((blockSize / (1 << partitionOrder)) < lpcOrder) {
         return DRFLAC_FALSE;
@@ -4958,6 +4966,14 @@ static drflac_bool32 drflac__read_and_seek_residual(drflac_bs* bs, drflac_uint32
       The Rice partition order in a Rice-coded residual section must be less than or equal to 8.
     */
     if (partitionOrder > 8) {
+        return DRFLAC_FALSE;
+    }
+
+    /*
+    The partitions must cover the block exactly. Otherwise the samples past the last partition
+    are never written and the frame would output whatever pDecodedSamples held before.
+    */
+    if ((blockSize & ((1U << partitionOrder) - 1)) != 0) {
         return DRFLAC_FALSE;
     }
 
