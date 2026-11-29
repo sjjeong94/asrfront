@@ -19,7 +19,7 @@
 extern "C" {
 #endif
 
-#define ASRFRONT_VERSION "0.2.3"
+#define ASRFRONT_VERSION "0.2.4"
 #define AF_SAMPLE_RATE 16000
 
 enum {
